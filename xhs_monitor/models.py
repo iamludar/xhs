@@ -1,0 +1,32 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any
+
+
+@dataclass
+class ProfileSnapshot:
+    account_input: str
+    captured_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    profile_url: str = ""
+    xhs_id: str = ""
+    nickname: str = ""
+    bio: str = ""
+    following_count: str = ""
+    followers_count: str = ""
+    likes_collects_count: str = ""
+    recent_notes: list[dict[str, str]] = field(default_factory=list)
+    raw_texts: list[str] = field(default_factory=list)
+
+    def comparable_fields(self) -> dict[str, Any]:
+        return {
+            "profile_url": self.profile_url,
+            "xhs_id": self.xhs_id,
+            "nickname": self.nickname,
+            "bio": self.bio,
+            "following_count": self.following_count,
+            "followers_count": self.followers_count,
+            "likes_collects_count": self.likes_collects_count,
+            "recent_notes": self.recent_notes,
+        }

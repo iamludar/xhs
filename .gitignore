@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.tools/
+data/
+.pytest_cache/
+config.yaml

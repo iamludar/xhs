@@ -1,0 +1,16 @@
+accounts:
+  - "https://www.xiaohongshu.com/user/profile/example"
+
+interval_minutes: 30
+device_name: ""
+appium_server_url: "http://127.0.0.1:4723"
+app_package: "com.xingin.xhs"
+app_activity: ""
+output_dir: "data"
+new_command_timeout_seconds: 300
+android_install_timeout_seconds: 180
+uiautomator2_server_launch_timeout_seconds: 90
+page_load_wait_seconds: 4
+max_scrolls: 1
+skip_server_installation: true
+skip_device_initialization: true
