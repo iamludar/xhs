@@ -1,0 +1,18 @@
+[Unit]
+Description=Appium server for XHS monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ludar
+Group=ludar
+WorkingDirectory=/home/ludar/apps/xhs
+ExecStart=/usr/local/bin/appium --address 127.0.0.1 --port 4723
+Restart=always
+RestartSec=10
+Environment=ANDROID_HOME=/usr/lib/android-sdk
+Environment=ANDROID_SDK_ROOT=/usr/lib/android-sdk
+
+[Install]
+WantedBy=multi-user.target

@@ -10,13 +10,15 @@ The server keeps:
 
 - bare Git repository: `/home/ludar/git/xhs.git`
 - checked-out app: `/home/ludar/apps/xhs`
+- Appium service: `xhs-appium.service`
 - scheduler service: `xhs-scheduler.service`
 
-On every push to `main`, the server hook checks out the latest code, creates or updates `.venv`, installs `requirements.txt`, runs a Python compile check, and restarts the scheduler service.
+On every push to `main`, the server hook checks out the latest code, creates or updates `.venv`, installs `requirements.txt`, runs a Python compile check, and restarts the Appium and scheduler services.
 
 Useful server commands:
 
 ```bash
-systemctl --user status xhs-scheduler.service
-journalctl --user -u xhs-scheduler.service -f
+sudo systemctl status xhs-appium.service
+sudo systemctl status xhs-scheduler.service
+sudo journalctl -u xhs-scheduler.service -f
 ```
