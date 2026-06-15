@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_DIR="/home/ludar/apps/xhs"
+GIT_DIR="/home/ludar/git/xhs.git"
+DEPLOY_BRANCH="main"
+
+read -r oldrev newrev refname
+
+if [[ "$refname" != "refs/heads/${DEPLOY_BRANCH}" ]]; then
+  echo "Ignoring ${refname}; deploy branch is ${DEPLOY_BRANCH}."
+  exit 0
+fi
+
+echo "Deploying ${DEPLOY_BRANCH} to ${APP_DIR}..."
+mkdir -p "$APP_DIR"
+git --work-tree="$APP_DIR" --git-dir="$GIT_DIR" checkout -f "$DEPLOY_BRANCH"
+
+cd "$APP_DIR"
+mkdir -p data
+chmod +x run_once.sh start_appium.sh setup_ubuntu.sh || true
+
+if [[ ! -d .venv ]]; then
+  python3 -m venv .venv
+fi
+
+. .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python -m compileall monitor.py scheduler.py env_check.py mutual_follow.py xhs_monitor tests
+
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if systemctl --user list-unit-files >/dev/null 2>&1; then
+  systemctl --user daemon-reload || true
+  systemctl --user restart xhs-scheduler.service || true
+elif sudo -n /bin/systemctl list-unit-files xhs-scheduler.service >/dev/null 2>&1; then
+  sudo -n /bin/systemctl restart xhs-scheduler.service || true
+fi
+
+echo "Deploy complete: ${newrev}"
