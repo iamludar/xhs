@@ -44,9 +44,6 @@ def load_config(path: str | Path = DEFAULT_CONFIG_PATH) -> MonitorConfig:
         accounts = [accounts]
     accounts = [str(account).strip() for account in accounts if str(account).strip()]
 
-    if not accounts:
-        raise ValueError("config.yaml must contain at least one account in 'accounts'.")
-
     output_dir = Path(str(raw.get("output_dir") or "data"))
 
     return MonitorConfig(

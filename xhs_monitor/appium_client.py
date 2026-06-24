@@ -24,8 +24,8 @@ except ImportError:
         CLASS_NAME = "class name"
 
 from .config import MonitorConfig, config_to_capabilities
-from .extractor import parse_profile_source
-from .models import ProfileSnapshot
+from .extractor import parse_profile_source, parse_self_metrics_source
+from .models import ProfileSnapshot, SelfMetricsSnapshot
 
 LOGGER = logging.getLogger(__name__)
 
@@ -84,6 +84,38 @@ class XhsAppiumMonitor:
             snapshot.likes_collects_count or "-",
         )
         return snapshot
+
+    def collect_self_metrics(self, driver: object, account_input: str = "self") -> SelfMetricsSnapshot:
+        LOGGER.info("Collecting self metrics.")
+        self.open_self_profile(driver)
+        self.wait_for_page(driver)
+        page_source = self.collect_scrolled_source(driver)
+        snapshot = parse_self_metrics_source(page_source, account_input=account_input)
+        LOGGER.info(
+            "Collected self metrics following=%s followers=%s comments=%s favorites=%s",
+            snapshot.following_count or "-",
+            snapshot.followers_count or "-",
+            snapshot.comments_count or "-",
+            snapshot.favorites_count or "-",
+        )
+        return snapshot
+
+    def open_self_profile(self, driver: object) -> None:
+        self._open_app(driver)
+        profile_tab = self._find_first(
+            driver,
+            [
+                (By.XPATH, "//*[@clickable='true' and (@text='我' or @content-desc='我')]"),
+                (By.XPATH, "//*[@clickable='true' and (contains(@text, '我的') or contains(@content-desc, '我的'))]"),
+                (By.XPATH, "//*[@clickable='true' and (contains(@text, 'Me') or contains(@content-desc, 'Me'))]"),
+                (By.XPATH, "//*[@clickable='true' and (contains(@text, 'Profile') or contains(@content-desc, 'Profile'))]"),
+            ],
+        )
+        if profile_tab is None:
+            LOGGER.warning("Could not find self profile tab; collecting metrics from current page.")
+            return
+        profile_tab.click()
+        time.sleep(self.config.page_load_wait_seconds)
 
     def open_profile(self, driver: object, account_input: str) -> None:
         if account_input.lower().startswith(("http://", "https://", "xhsdiscover://")):

@@ -30,3 +30,22 @@ class ProfileSnapshot:
             "likes_collects_count": self.likes_collects_count,
             "recent_notes": self.recent_notes,
         }
+
+
+@dataclass
+class SelfMetricsSnapshot:
+    account_input: str = "self"
+    captured_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    following_count: str = ""
+    followers_count: str = ""
+    comments_count: str = ""
+    favorites_count: str = ""
+    raw_texts: list[str] = field(default_factory=list)
+
+    def comparable_fields(self) -> dict[str, Any]:
+        return {
+            "following_count": self.following_count,
+            "followers_count": self.followers_count,
+            "comments_count": self.comments_count,
+            "favorites_count": self.favorites_count,
+        }

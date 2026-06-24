@@ -3,13 +3,19 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 
-from .models import ProfileSnapshot
+from .models import ProfileSnapshot, SelfMetricsSnapshot
 
 
 COUNT_LABELS = {
     "following_count": ("关注", "following"),
     "followers_count": ("粉丝", "followers"),
     "likes_collects_count": ("获赞", "收藏", "赞和收藏", "likes"),
+}
+SELF_METRIC_LABELS = {
+    "following_count": ("关注", "鍏虫敞", "following"),
+    "followers_count": ("粉丝", "绮変笣", "followers"),
+    "comments_count": ("评论", "璇勮", "comments"),
+    "favorites_count": ("收藏", "鏀惰棌", "favorites", "collects"),
 }
 
 
@@ -26,6 +32,16 @@ def parse_profile_source(account_input: str, page_source: str) -> ProfileSnapsho
         setattr(snapshot, field_name, extract_count(texts, labels))
 
     snapshot.recent_notes = extract_recent_notes(texts, exclude={snapshot.nickname, snapshot.bio, snapshot.xhs_id})
+    return snapshot
+
+
+def parse_self_metrics_source(page_source: str, account_input: str = "self") -> SelfMetricsSnapshot:
+    texts = extract_visible_texts(page_source)
+    snapshot = SelfMetricsSnapshot(account_input=account_input, raw_texts=texts)
+
+    for field_name, labels in SELF_METRIC_LABELS.items():
+        setattr(snapshot, field_name, extract_count(texts, labels))
+
     return snapshot
 
 
