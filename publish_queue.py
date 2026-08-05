@@ -1,4 +1,4 @@
-from xhs_monitor.gallery import main
+from xhs_monitor.publish_queue import main
 
 
 if __name__ == "__main__":

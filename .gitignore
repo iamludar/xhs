@@ -4,3 +4,5 @@ __pycache__/
 data/
 .pytest_cache/
 config.yaml
+config.local.yaml
+config.*.env

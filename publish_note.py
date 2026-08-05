@@ -1,4 +1,4 @@
-from xhs_monitor.mutual_follow import main
+from xhs_monitor.publisher import main
 
 
 if __name__ == "__main__":

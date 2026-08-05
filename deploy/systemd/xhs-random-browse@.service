@@ -1,0 +1,16 @@
+[Unit]
+Description=Run XHS random browse profile %i
+After=network-online.target xhs-appium@4723.service xhs-appium@4725.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ludar
+Group=ludar
+WorkingDirectory=/home/ludar/apps/xhs
+EnvironmentFile=-/home/ludar/apps/xhs/config.%i.env
+ExecStart=/bin/bash -lc '/home/ludar/apps/xhs/.venv/bin/python /home/ludar/apps/xhs/random_browse.py --config "${XHS_CONFIG:-/home/ludar/apps/xhs/config.local.yaml}" --persona "${XHS_PERSONA:-学习与职场成长}" --keywords "${XHS_KEYWORDS:-学历提升,在职读研,MBA}" --max-minutes "${XHS_MAX_MINUTES:-30}" --max-notes "${XHS_MAX_NOTES:-30}"'
+Environment=PYTHONUNBUFFERED=1
+Environment=ANDROID_HOME=/usr/lib/android-sdk
+Environment=ANDROID_SDK_ROOT=/usr/lib/android-sdk
+Environment=PATH=/usr/lib/android-sdk/platform-tools:/usr/local/bin:/usr/bin:/bin

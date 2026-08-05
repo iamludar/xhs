@@ -1,24 +1,45 @@
 # Deployment
 
-This project is deployed by pushing to the server-side Git remote:
+Production deployment is driven by GitHub `origin/main`.
 
-```bash
-git push deploy main
+```text
+git push origin main
+  -> GitHub Actions
+  -> SSH into Ubuntu
+  -> git fetch/reset in /home/ludar/apps/xhs
+  -> ./deploy/server_update.sh
 ```
 
-The server keeps:
+Required GitHub repository secrets:
 
-- bare Git repository: `/home/ludar/git/xhs.git`
-- checked-out app: `/home/ludar/apps/xhs`
-- Appium service: `xhs-appium.service`
-- scheduler service: `xhs-scheduler.service`
+- `XHS_SERVER_HOST`
+- `XHS_SERVER_USER`
+- `XHS_SERVER_SSH_KEY`
+- `XHS_SERVER_PORT`
 
-On every push to `main`, the server hook checks out the latest code, creates or updates `.venv`, installs `requirements.txt`, runs a Python compile check, and restarts the Appium and scheduler services.
-
-Useful server commands:
+First-time server setup:
 
 ```bash
-sudo systemctl status xhs-appium.service
-sudo systemctl status xhs-scheduler.service
-sudo journalctl -u xhs-scheduler.service -f
+mv /home/ludar/apps/xhs /home/ludar/apps/xhs.backup.$(date +%Y%m%d_%H%M%S) 2>/dev/null || true
+git clone https://github.com/iamludar/xhs.git /home/ludar/apps/xhs
+cd /home/ludar/apps/xhs
+cp config.example.yaml config.local.yaml
+bash deploy/server_update.sh
+```
+
+Manual server update:
+
+```bash
+cd /home/ludar/apps/xhs
+git fetch origin main
+git reset --hard origin/main
+bash deploy/server_update.sh
+```
+
+Useful checks:
+
+```bash
+systemctl status xhs-appium@4723.service xhs-appium@4725.service
+systemctl status xhs-publish-queue.timer xhs-monitor.timer
+journalctl -u xhs-publish-queue.service -n 100
 ```

@@ -1,0 +1,15 @@
+[Unit]
+Description=Publish queued XHS notes
+After=network-online.target xhs-appium@4723.service xhs-appium@4725.service
+Wants=network-online.target xhs-appium@4723.service xhs-appium@4725.service
+
+[Service]
+Type=oneshot
+User=ludar
+Group=ludar
+WorkingDirectory=/home/ludar/apps/xhs
+ExecStart=/home/ludar/apps/xhs/.venv/bin/python /home/ludar/apps/xhs/publish_queue.py --app-root /home/ludar/apps/xhs
+Environment=PYTHONUNBUFFERED=1
+Environment=ANDROID_HOME=/usr/lib/android-sdk
+Environment=ANDROID_SDK_ROOT=/usr/lib/android-sdk
+Environment=PATH=/usr/lib/android-sdk/platform-tools:/usr/local/bin:/usr/bin:/bin

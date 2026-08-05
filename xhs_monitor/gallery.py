@@ -32,7 +32,11 @@ def remote_gallery_path(local_path: Path, album_dir: str = DEFAULT_ALBUM_DIR) ->
     return f"{album_dir.rstrip('/')}/{local_path.name}"
 
 
-def push_image_to_gallery(local_image: str | Path, album_dir: str = DEFAULT_ALBUM_DIR) -> str:
+def push_image_to_gallery(
+    local_image: str | Path,
+    album_dir: str = DEFAULT_ALBUM_DIR,
+    device_name: str = "",
+) -> str:
     image_path = Path(local_image).expanduser().resolve()
     if not image_path.exists():
         raise FileNotFoundError(f"Image file not found: {image_path}")
@@ -44,13 +48,16 @@ def push_image_to_gallery(local_image: str | Path, album_dir: str = DEFAULT_ALBU
         raise ValueError(f"File does not look like an image: {image_path}")
 
     adb = resolve_adb()
+    adb_command = [adb]
+    if device_name:
+        adb_command += ["-s", device_name]
     remote_path = remote_gallery_path(image_path, album_dir)
 
-    subprocess.run([adb, "shell", "mkdir", "-p", album_dir], check=True)
-    subprocess.run([adb, "push", str(image_path), remote_path], check=True)
+    subprocess.run(adb_command + ["shell", "mkdir", "-p", album_dir], check=True)
+    subprocess.run(adb_command + ["push", str(image_path), remote_path], check=True)
     subprocess.run(
-        [
-            adb,
+        adb_command
+        + [
             "shell",
             "am",
             "broadcast",
@@ -70,12 +77,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Push an image to the connected Android phone gallery.")
     parser.add_argument("image", help="Local image path.")
     parser.add_argument("--album-dir", default=DEFAULT_ALBUM_DIR, help="Remote gallery directory on the phone.")
+    parser.add_argument("--device", default="", help="ADB device serial.")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    remote_path = push_image_to_gallery(args.image, args.album_dir)
+    remote_path = push_image_to_gallery(args.image, args.album_dir, args.device)
     print(f"Pushed image to gallery: {remote_path}")
     return 0
