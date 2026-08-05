@@ -13,7 +13,7 @@ fi
 . .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-python -m compileall publish_note.py publish_queue.py random_browse.py monitor.py scheduler.py env_check.py xhs_monitor tests
+python -m compileall publish_note.py publish_queue.py random_browse.py recon.py monitor.py scheduler.py env_check.py xhs_monitor tests
 python -m unittest discover -s tests -v
 
 chmod +x deploy/*.sh run_once.sh start_appium.sh setup_ubuntu.sh || true

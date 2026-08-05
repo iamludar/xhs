@@ -131,6 +131,21 @@ Run:
 sudo systemctl start xhs-random-browse@phone1.service
 ```
 
+## Recon
+
+Read-only reconnaissance of note comments to find prospective customers and peers:
+
+```bash
+. .venv/bin/activate
+python recon.py --config config.20a22a590707.yaml --keywords "国际硕士,免联考硕士" --max-minutes 20
+```
+
+Searches each keyword, opens up to 5 notes per keyword, records comments with
+rule-based intent tags, then visits the profiles of high-intent commenters
+(budget capped, 10 per run by default). Results land in
+`data/xhs_monitor.sqlite3` (`recon_*` tables), profile screenshots under
+`data/recon_profiles/`, and `data/latest_recon_leads.csv` for follow-up.
+
 ## Monitoring
 
 One-off:
@@ -162,5 +177,5 @@ Installed by `deploy/server_update.sh`:
 
 ```bash
 python -m unittest discover -s tests -v
-python -m compileall publish_note.py publish_queue.py random_browse.py monitor.py scheduler.py env_check.py xhs_monitor tests
+python -m compileall publish_note.py publish_queue.py random_browse.py recon.py monitor.py scheduler.py env_check.py xhs_monitor tests
 ```

@@ -49,3 +49,12 @@ class SelfMetricsSnapshot:
             "comments_count": self.comments_count,
             "favorites_count": self.favorites_count,
         }
+
+
+@dataclass
+class NoteComment:
+    nickname: str
+    text: str
+    when_text: str = ""
+    ip_location: str = ""
+    likes: str = ""

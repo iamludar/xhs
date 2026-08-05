@@ -186,3 +186,246 @@ def extract_recent_notes(texts: list[str], exclude: set[str] | None = None) -> l
             continue
         notes.append({"title": text})
     return notes
+
+
+COMMENT_TIME_LABEL_RE = re.compile(
+    r"^(?P<when>(?:\d+\s*(?:分钟|小时|天|周|个月)前)|(?:昨天(?:\s+\d{1,2}:\d{2})?)|(?:今天(?:\s+\d{1,2}:\d{2})?)|刚刚|(?:\d{4}-\d{1,2}-\d{1,2})|(?:\d{1,2}-\d{1,2}))(?:\s+(?P<ip>[^\s回复]{1,12}))?\s*回复$"
+)
+COUNT_TEXT_RE = re.compile(r"^[\d,.]+(?:万|w|W|k|K)?$")
+
+COMMENT_BLOCK_NOISE = ("展开", "收起", "作者赞过", "热评", "精选评论", "已编辑", "回复", "翻译")
+
+
+def _parent_map(root):
+    return {child: parent for parent in root.iter() for child in parent}
+
+
+def _climb(node, parent_map, levels):
+    current = node
+    for _ in range(levels):
+        if current not in parent_map:
+            break
+        current = parent_map[current]
+    return current
+
+
+def _text_of(element) -> str:
+    return normalize_text(element.attrib.get("text") or "")
+
+
+def _is_nickname_candidate(element, text: str) -> bool:
+    if element.attrib.get("clickable") != "true":
+        return False
+    if not text or len(text) > 30:
+        return False
+    if COMMENT_TIME_LABEL_RE.match(text):
+        return False
+    if COUNT_TEXT_RE.match(text):
+        return False
+    if text.startswith("#") or text.startswith("@"):
+        return False
+    if any(noise in text for noise in COMMENT_BLOCK_NOISE):
+        return False
+    return True
+
+
+def parse_note_comments(page_source: str) -> list["NoteComment"]:
+    """Extract comment blocks (nickname, text, time/ip line, likes) from a note detail page.
+
+    Structure per comment block: clickable nickname TextView, clickable content TextView,
+    then a time line like '5天前 山东 回复'. Comment blocks are delimited by those time lines.
+    """
+    from .models import NoteComment
+
+    try:
+        root = ET.fromstring(page_source.encode("utf-8"))
+    except ET.ParseError:
+        return []
+
+    parent_map = _parent_map(root)
+    comments: list[NoteComment] = []
+    seen: set[tuple[str, str]] = set()
+
+    for element in root.iter():
+        text = _text_of(element)
+        match = COMMENT_TIME_LABEL_RE.match(text)
+        if not match:
+            continue
+
+        time_node = element
+        container = time_node
+        for _ in range(6):
+            if container not in parent_map:
+                break
+            container = parent_map[container]
+            ordered: list[tuple[object, str]] = []
+            for node in container.iter():
+                node_text = _text_of(node)
+                if node_text:
+                    ordered.append((node, node_text))
+
+            time_index = -1
+            for index, (node, _node_text) in enumerate(ordered):
+                if node is time_node:
+                    time_index = index
+                    break
+            if time_index < 1:
+                continue
+
+            # Boundary: the previous time-line in this container starts the previous comment.
+            boundary = -1
+            for index in range(time_index - 1, -1, -1):
+                if COMMENT_TIME_LABEL_RE.match(ordered[index][1]):
+                    boundary = index
+                    break
+
+            nickname = ""
+            nickname_index = -1
+            for index in range(boundary + 1, time_index):
+                node, node_text = ordered[index]
+                if _is_nickname_candidate(node, node_text):
+                    nickname = node_text
+                    nickname_index = index
+                    break
+            if not nickname:
+                continue
+
+            body_parts = [
+                node_text
+                for _node, node_text in ordered[nickname_index + 1 : time_index]
+                if not COMMENT_TIME_LABEL_RE.match(node_text) and node_text != nickname
+            ]
+            body = " ".join(body_parts).strip()
+
+            likes = ""
+            for _node, node_text in ordered[time_index + 1 :]:
+                if COUNT_TEXT_RE.match(node_text):
+                    likes = node_text
+                    break
+
+            key = (nickname, body)
+            if key in seen:
+                continue
+            seen.add(key)
+            comments.append(
+                NoteComment(
+                    nickname=nickname,
+                    text=body,
+                    when_text=match.group("when"),
+                    ip_location=match.group("ip") or "",
+                    likes=likes,
+                )
+            )
+            break
+
+    return comments
+
+
+NOTE_META_DESC_PATTERNS = {
+    "likes_count": re.compile(r"^(?:点赞|赞)\s*([\d,.]+(?:万|w|W|k|K)?)"),
+    "comments_count": re.compile(r"^评论\s*([\d,.]+(?:万|w|W|k|K)?)"),
+    "collects_count": re.compile(r"^收藏\s*([\d,.]+(?:万|w|W|k|K)?)"),
+}
+
+NOTE_META_BLOCKED = (
+    "关注", "粉丝", "获赞", "搜索", "返回", "分享", "评论框", "说点什么",
+    "综合", "最新", "筛选", "全部", "用户", "商品", "图片", "地点", "群聊",
+    "猜你想搜", "展开", "收起", "回复", "点赞", "收藏", "评论",
+)
+
+
+def extract_note_meta(page_source: str) -> dict[str, str]:
+    """Extract author nickname, engagement counts and a title guess from a note detail page."""
+    try:
+        root = ET.fromstring(page_source.encode("utf-8"))
+    except ET.ParseError:
+        return {"author_nickname": "", "likes_count": "", "comments_count": "", "collects_count": "", "title_guess": ""}
+
+    meta = {"author_nickname": "", "likes_count": "", "comments_count": "", "collects_count": "", "title_guess": ""}
+
+    ordered: list[tuple[object, str, str]] = []
+    for element in root.iter():
+        text = _text_of(element)
+        desc = normalize_text(element.attrib.get("content-desc") or "")
+        if text or desc:
+            ordered.append((element, text, desc))
+
+    for _element, text, desc in ordered:
+        for field, pattern in NOTE_META_DESC_PATTERNS.items():
+            if not meta[field]:
+                match = pattern.match(desc) or pattern.match(text)
+                if match:
+                    meta[field] = match.group(1)
+
+    for index, (_element, text, _desc) in enumerate(ordered):
+        if text == "关注":
+            for back in range(index - 1, max(-1, index - 6), -1):
+                candidate = ordered[back][1]
+                if candidate and candidate not in NOTE_META_BLOCKED and len(candidate) <= 30:
+                    meta["author_nickname"] = candidate
+                    break
+            break
+
+    suggestion_skip = 0
+    for _element, text, _desc in ordered:
+        if text == "猜你想搜":
+            suggestion_skip = 3
+            continue
+        if suggestion_skip > 0:
+            suggestion_skip -= 1
+            continue
+        if len(text) < 8 or len(text) > 120:
+            continue
+        if text.startswith("#") or text.startswith("@"):
+            continue
+        if text == meta["author_nickname"]:
+            continue
+        if any(blocked in text for blocked in NOTE_META_BLOCKED):
+            continue
+        if COMMENT_TIME_LABEL_RE.match(text) or COUNT_TEXT_RE.match(text):
+            continue
+        meta["title_guess"] = text
+        break
+
+    return meta
+
+
+CUSTOMER_INTENT_KEYWORDS = (
+    "怎么申请", "如何申请", "怎么报", "申请条件", "报名条件", "申请要求", "报考条件",
+    "费用", "多少钱", "学费", "价格", "预算", "靠谱吗", "可靠吗", "真的吗", "是真是假",
+    "求推荐", "推荐一下", "有推荐", "怎么联系", "联系方式", "已私", "私你", "私信", "咨询",
+    "大专", "双非", "在职", "含金量", "留服", "中留服", "认证", "免联考", "免雅思",
+    "好毕业", "毕业难", "能过吗", "通过率", "还有名额", "来得及", "水不水", "水吗",
+)
+
+COMPETITOR_COMMENT_KEYWORDS = (
+    "保录", "保录取", "机构", "中介", "顾问", "老师帮你", "免费咨询", "免费规划", "免费评估",
+    "+v", "+V", "加v", "加V", "加微", "薇信", "微信", "vx", "VX", "私聊我", "戳我主页",
+    "看我主页", "主页有", "我们机构", "我们家", "一对一", "背景提升", "戳你", "戳我", "陌生人消息", "查看消息", "私你了", "私信我", "看我置顶", "置顶笔记",
+)
+
+COMPETITOR_PROFILE_KEYWORDS = (
+    "留学中介", "留学咨询", "保录", "保录取", "免费咨询", "免费评估", "申请指导", "升学规划",
+    "学历提升", "教育咨询", "签约", "文书", "择校", "背景提升", "我们机构", "顾问", "线上教育", "硕博", "教育科技", "培训学校",
+)
+
+
+def classify_comment(comment_text: str, nickname: str = "") -> str:
+    """Return 'competitor', 'customer' or '' for a comment."""
+    combined = f"{nickname} {comment_text}"
+    if any(keyword in combined for keyword in COMPETITOR_COMMENT_KEYWORDS):
+        return "competitor"
+    if any(keyword in comment_text for keyword in CUSTOMER_INTENT_KEYWORDS):
+        return "customer"
+    return ""
+
+
+def classify_profile(bio: str, recent_notes: list[dict[str, str]] | None = None) -> str:
+    """Return 'competitor' when the profile itself looks like a peer agency."""
+    parts = [bio or ""]
+    for note in recent_notes or []:
+        parts.append(str(note.get("title") or ""))
+    combined = " ".join(parts)
+    if any(keyword in combined for keyword in COMPETITOR_PROFILE_KEYWORDS):
+        return "competitor"
+    return ""
