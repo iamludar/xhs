@@ -5,10 +5,14 @@ Production deployment is driven by GitHub `origin/main`.
 ```text
 git push origin main
   -> GitHub Actions
+  -> rsync code into /home/ludar/apps/xhs (the server itself cannot reach GitHub)
   -> SSH into Ubuntu
-  -> git fetch/reset in /home/ludar/apps/xhs
   -> ./deploy/server_update.sh
 ```
+
+The rsync step excludes server-local state: `data/`, `.venv/`, `config.yaml`,
+`config.local.yaml`, `config.*.env`, and per-device `config.*.yaml` files
+(`config.example.yaml` is still updated).
 
 Required GitHub repository secrets:
 

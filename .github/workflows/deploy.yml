@@ -9,7 +9,37 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Deploy over SSH
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up SSH key
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.XHS_SERVER_SSH_KEY }}" > ~/.ssh/xhs_deploy_key
+          chmod 600 ~/.ssh/xhs_deploy_key
+
+      - name: Sync code to server
+        run: |
+          PORT="${{ secrets.XHS_SERVER_PORT || 22 }}"
+          rsync -az --delete \
+            -e "ssh -p ${PORT} -o StrictHostKeyChecking=accept-new -i ~/.ssh/xhs_deploy_key" \
+            --exclude '/.git/' \
+            --exclude '/data/' \
+            --exclude '/.venv/' \
+            --exclude '__pycache__/' \
+            --exclude '*.pyc' \
+            --exclude '/.tools/' \
+            --exclude '.__tmp_upload_marker' \
+            --exclude 'scheduler.py.account_monitor_disabled' \
+            --exclude '/config.yaml' \
+            --exclude '/config.local.yaml' \
+            --exclude '/config.*.env' \
+            --exclude '/config.*.run.yaml' \
+            --include '/config.example.yaml' \
+            --exclude '/config.*.yaml' \
+            ./ "${{ secrets.XHS_SERVER_USER }}@${{ secrets.XHS_SERVER_HOST }}:/home/ludar/apps/xhs/"
+
+      - name: Update server
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.XHS_SERVER_HOST }}
@@ -19,6 +49,4 @@ jobs:
           script: |
             set -euo pipefail
             cd /home/ludar/apps/xhs
-            git fetch origin main
-            git reset --hard origin/main
             bash deploy/server_update.sh

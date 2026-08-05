@@ -30,22 +30,32 @@ else
   USER_SYSTEMD_DIR="${HOME}/.config/systemd/user"
   mkdir -p "$USER_SYSTEMD_DIR"
   for unit in deploy/systemd/*.service deploy/systemd/*.timer; do
-    sed '/^User=/d;/^Group=/d' "$unit" > "$USER_SYSTEMD_DIR/$(basename "$unit")"
+    sed '/^User=/d;/^Group=/d;s/^WantedBy=multi-user.target$/WantedBy=default.target/' "$unit" > "$USER_SYSTEMD_DIR/$(basename "$unit")"
   done
   systemctl --user daemon-reload
-  if ! ss -ltn | grep -q ':4723 '; then
-    systemctl --user enable --now xhs-appium@4723.service
-  else
-    echo "Port 4723 is already in use; not starting user xhs-appium@4723.service."
-  fi
-  if ! ss -ltn | grep -q ':4725 '; then
-    systemctl --user enable --now xhs-appium@4725.service
-  else
-    echo "Port 4725 is already in use; not starting user xhs-appium@4725.service."
-  fi
+  STARTED_APPIUM=()
+  ensure_user_appium() {
+    local port="$1"
+    local unit="xhs-appium@$1.service"
+    if systemctl --user is-active --quiet "$unit"; then
+      # We own this port; keep it enabled and restart it below.
+      systemctl --user enable "$unit"
+      STARTED_APPIUM+=("$unit")
+    elif ss -ltn | grep -q ":$port "; then
+      echo "Port $port is already in use by another service; keeping user $unit stopped."
+      systemctl --user disable --now "$unit" 2>/dev/null || true
+    else
+      systemctl --user enable --now "$unit"
+      STARTED_APPIUM+=("$unit")
+    fi
+  }
+  ensure_user_appium 4723
+  ensure_user_appium 4725
   systemctl --user enable --now xhs-publish-queue.timer
   systemctl --user enable --now xhs-monitor.timer
-  systemctl --user restart xhs-appium@4723.service xhs-appium@4725.service 2>/dev/null || true
+  if ((${#STARTED_APPIUM[@]})); then
+    systemctl --user restart "${STARTED_APPIUM[@]}"
+  fi
 fi
 
 echo "Server update complete."
