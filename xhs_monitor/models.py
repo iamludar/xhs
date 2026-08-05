@@ -58,3 +58,27 @@ class NoteComment:
     when_text: str = ""
     ip_location: str = ""
     likes: str = ""
+
+
+@dataclass
+class DmConversation:
+    nickname: str
+    preview: str = ""
+    time_label: str = ""
+    unread: bool = False
+
+
+@dataclass
+class ConversationMessage:
+    sender: str
+    text: str
+    time_label: str = ""
+
+
+@dataclass
+class CommentNotification:
+    actor: str
+    relationship: str = ""
+    action: str = ""
+    date: str = ""
+    snippet: str = ""

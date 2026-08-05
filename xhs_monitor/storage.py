@@ -617,3 +617,279 @@ class ReconStore(SnapshotStore):
                         row["captured_at"] or "",
                     ]
                 )
+
+
+LEAD_STAGES = (
+    "新线索",
+    "已互动",
+    "已私信",
+    "已回复",
+    "已加微信",
+    "咨询中",
+    "已成交",
+    "已流失",
+)
+
+
+class CrmStore(ReconStore):
+    """Adds follow-up stage tracking, manual/auto touchpoint events and inbox records."""
+
+    def _init_db(self) -> None:
+        super()._init_db()
+        with self._connection() as conn:
+            for column, definition in (
+                ("stage", "TEXT DEFAULT '新线索'"),
+                ("owner_account", "TEXT DEFAULT ''"),
+                ("notes", "TEXT DEFAULT ''"),
+            ):
+                try:
+                    conn.execute(f"ALTER TABLE recon_leads ADD COLUMN {column} {definition}")
+                except sqlite3.OperationalError:
+                    pass
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS crm_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    lead_id INTEGER,
+                    event_type TEXT NOT NULL,
+                    actor_nickname TEXT,
+                    content TEXT,
+                    source TEXT DEFAULT 'manual',
+                    captured_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS inbox_dms (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    contact_nickname TEXT NOT NULL UNIQUE,
+                    last_message TEXT,
+                    time_label TEXT,
+                    unread INTEGER DEFAULT 0,
+                    matched_lead_id INTEGER,
+                    captured_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS inbox_notifications (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    actor_nickname TEXT NOT NULL,
+                    relationship TEXT,
+                    action TEXT,
+                    date_label TEXT,
+                    snippet TEXT,
+                    captured_at TEXT NOT NULL,
+                    UNIQUE(actor_nickname, action, date_label, snippet)
+                )
+                """
+            )
+
+    def find_lead_id_by_nickname(self, nickname: str) -> int | None:
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT id FROM recon_leads WHERE nickname = ? ORDER BY id LIMIT 1", (nickname,)
+            ).fetchone()
+        return int(row["id"]) if row else None
+
+    def set_lead_stage(self, lead_id: int, stage: str) -> bool:
+        if stage not in LEAD_STAGES:
+            return False
+        with self._connection() as conn:
+            cursor = conn.execute("UPDATE recon_leads SET stage = ? WHERE id = ?", (stage, lead_id))
+            return cursor.rowcount > 0
+
+    def update_lead_notes(self, lead_id: int, notes: str, owner_account: str | None = None) -> bool:
+        with self._connection() as conn:
+            if owner_account is None:
+                cursor = conn.execute("UPDATE recon_leads SET notes = ? WHERE id = ?", (notes, lead_id))
+            else:
+                cursor = conn.execute(
+                    "UPDATE recon_leads SET notes = ?, owner_account = ? WHERE id = ?",
+                    (notes, owner_account, lead_id),
+                )
+            return cursor.rowcount > 0
+
+    def add_crm_event(
+        self,
+        lead_id: int | None,
+        event_type: str,
+        content: str,
+        actor_nickname: str = "",
+        source: str = "manual",
+    ) -> int:
+        with self._connection() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO crm_events (lead_id, event_type, actor_nickname, content, source, captured_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (lead_id, event_type, actor_nickname, content, source, datetime.now(timezone.utc).isoformat()),
+            )
+            return int(cursor.lastrowid)
+
+    def record_inbox(self, conversations, notifications) -> dict[str, int]:
+        """Persist scraped inbox data; link to leads by nickname and emit auto events."""
+        stats = {"dms": 0, "dm_events": 0, "notifications": 0, "notice_events": 0}
+        pending_events: list[tuple[int, str, str, str]] = []
+
+        for conversation in conversations:
+            lead_id = self.find_lead_id_by_nickname(conversation.nickname)
+            with self._connection() as conn:
+                existing = conn.execute(
+                    "SELECT last_message FROM inbox_dms WHERE contact_nickname = ?",
+                    (conversation.nickname,),
+                ).fetchone()
+                if existing is None:
+                    conn.execute(
+                        """
+                        INSERT INTO inbox_dms (contact_nickname, last_message, time_label, unread, matched_lead_id, captured_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            conversation.nickname,
+                            conversation.preview,
+                            conversation.time_label,
+                            1 if conversation.unread else 0,
+                            lead_id,
+                            datetime.now(timezone.utc).isoformat(),
+                        ),
+                    )
+                    stats["dms"] += 1
+                else:
+                    conn.execute(
+                        """
+                        UPDATE inbox_dms
+                        SET last_message = ?, time_label = ?, unread = ?, matched_lead_id = ?, captured_at = ?
+                        WHERE contact_nickname = ?
+                        """,
+                        (
+                            conversation.preview,
+                            conversation.time_label,
+                            1 if conversation.unread else 0,
+                            lead_id,
+                            datetime.now(timezone.utc).isoformat(),
+                            conversation.nickname,
+                        ),
+                    )
+                is_new_message = existing is None or (existing["last_message"] or "") != conversation.preview
+            if lead_id is not None and conversation.preview and is_new_message:
+                pending_events.append((lead_id, "inbound_dm", conversation.preview, conversation.nickname))
+                stats["dm_events"] += 1
+
+        for notice in notifications:
+            inserted = False
+            with self._connection() as conn:
+                try:
+                    conn.execute(
+                        """
+                        INSERT INTO inbox_notifications (actor_nickname, relationship, action, date_label, snippet, captured_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            notice.actor,
+                            notice.relationship,
+                            notice.action,
+                            notice.date,
+                            notice.snippet,
+                            datetime.now(timezone.utc).isoformat(),
+                        ),
+                    )
+                    inserted = True
+                except sqlite3.IntegrityError:
+                    inserted = False
+            if not inserted:
+                continue
+            stats["notifications"] += 1
+            lead_id = self.find_lead_id_by_nickname(notice.actor)
+            if lead_id is not None:
+                pending_events.append((lead_id, "comment_received", notice.snippet or notice.action, notice.actor))
+                stats["notice_events"] += 1
+
+        for lead_id, event_type, content, actor in pending_events:
+            self.add_crm_event(lead_id, event_type, content, actor_nickname=actor, source="auto")
+        return stats
+
+    def leads_board(self) -> list[dict[str, Any]]:
+        with self._connection() as conn:
+            leads = conn.execute(
+                """
+                SELECT id, nickname, xhs_id, bio, followers_count, lead_tag, stage, owner_account, notes,
+                       source_keyword, source_note_id, source_comment_id, screenshot_path, captured_at
+                FROM recon_leads ORDER BY id
+                """
+            ).fetchall()
+            notes_rows = conn.execute("SELECT id, title, author_nickname FROM recon_notes").fetchall()
+            comments_rows = conn.execute(
+                "SELECT id, comment_text FROM recon_comments"
+            ).fetchall()
+            events_rows = conn.execute(
+                """
+                SELECT lead_id, event_type, actor_nickname, content, source, captured_at
+                FROM crm_events WHERE lead_id IS NOT NULL ORDER BY id
+                """
+            ).fetchall()
+            unread_rows = conn.execute(
+                "SELECT contact_nickname FROM inbox_dms WHERE unread = 1"
+            ).fetchall()
+
+        note_titles = {row["id"]: (row["title"] or row["author_nickname"] or "") for row in notes_rows}
+        comment_texts = {row["id"]: (row["comment_text"] or "") for row in comments_rows}
+        unread_nicknames = {row["contact_nickname"] for row in unread_rows}
+
+        events_by_lead: dict[int, list[dict[str, str]]] = {}
+        for row in events_rows:
+            events_by_lead.setdefault(int(row["lead_id"]), []).append(
+                {
+                    "event_type": row["event_type"],
+                    "actor_nickname": row["actor_nickname"] or "",
+                    "content": row["content"] or "",
+                    "source": row["source"] or "",
+                    "captured_at": row["captured_at"] or "",
+                }
+            )
+
+        board: list[dict[str, Any]] = []
+        for lead in leads:
+            board.append(
+                {
+                    "id": int(lead["id"]),
+                    "nickname": lead["nickname"] or "",
+                    "xhs_id": lead["xhs_id"] or "",
+                    "bio": lead["bio"] or "",
+                    "followers_count": lead["followers_count"] or "",
+                    "lead_tag": lead["lead_tag"] or "",
+                    "stage": lead["stage"] or "新线索",
+                    "owner_account": lead["owner_account"] or "",
+                    "notes": lead["notes"] or "",
+                    "source_keyword": lead["source_keyword"] or "",
+                    "source_note": note_titles.get(lead["source_note_id"], "") if lead["source_note_id"] else "",
+                    "source_comment": comment_texts.get(lead["source_comment_id"], "") if lead["source_comment_id"] else "",
+                    "screenshot_path": lead["screenshot_path"] or "",
+                    "captured_at": lead["captured_at"] or "",
+                    "has_unread_dm": bool(lead["nickname"] in unread_nicknames),
+                    "events": events_by_lead.get(int(lead["id"]), []),
+                }
+            )
+        return board
+
+    def board_stats(self) -> dict[str, Any]:
+        with self._connection() as conn:
+            stage_counts = {
+                row["stage"] or "新线索": row["n"]
+                for row in conn.execute("SELECT stage, COUNT(*) AS n FROM recon_leads GROUP BY stage")
+            }
+            totals = {
+                "notes": conn.execute("SELECT COUNT(*) FROM recon_notes").fetchone()[0],
+                "comments": conn.execute("SELECT COUNT(*) FROM recon_comments").fetchone()[0],
+                "leads": conn.execute("SELECT COUNT(*) FROM recon_leads").fetchone()[0],
+                "competitors": conn.execute(
+                    "SELECT COUNT(*) FROM recon_leads WHERE lead_tag = 'competitor'"
+                ).fetchone()[0],
+                "unread_inquiries": conn.execute(
+                    "SELECT COUNT(*) FROM inbox_dms WHERE unread = 1"
+                ).fetchone()[0],
+            }
+        return {"stages": stage_counts, "totals": totals}

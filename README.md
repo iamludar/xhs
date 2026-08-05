@@ -146,6 +146,33 @@ rule-based intent tags, then visits the profiles of high-intent commenters
 `data/xhs_monitor.sqlite3` (`recon_*` tables), profile screenshots under
 `data/recon_profiles/`, and `data/latest_recon_leads.csv` for follow-up.
 
+## Dashboard
+
+Lead conversion kanban served on the LAN:
+
+```bash
+. .venv/bin/activate
+python dashboard.py --data-dir data/mutual_20a22a590707 --host 0.0.0.0 --port 8080
+```
+
+Open `http://<server-ip>:8080`. The board shows recon leads grouped by funnel
+stage (新线索 → 已加微信 → 已成交), competitor leads in a separate section,
+per-lead event timelines, screenshot links, stage switching and manual
+touchpoint logging. API: `GET /api/leads`, `GET /api/stats`,
+`POST /api/leads/<id>/stage`, `POST /api/leads/<id>/events`.
+
+## Inbox scraping
+
+Read-only scraping of the enterprise account inbox (DM conversation list +
+comment notifications) on the persona/enterprise phone:
+
+```bash
+python inbox.py --config config.A3QU9X3504W02849.yaml --data-dir data/mutual_20a22a590707
+```
+
+Scheduled every 30 minutes by `xhs-inbox.timer`. New DMs/comment notifications
+from known leads are auto-attached to their kanban cards as events.
+
 ## Monitoring
 
 One-off:
@@ -177,5 +204,5 @@ Installed by `deploy/server_update.sh`:
 
 ```bash
 python -m unittest discover -s tests -v
-python -m compileall publish_note.py publish_queue.py random_browse.py recon.py monitor.py scheduler.py env_check.py xhs_monitor tests
+python -m compileall publish_note.py publish_queue.py random_browse.py recon.py inbox.py dashboard.py monitor.py scheduler.py env_check.py xhs_monitor tests
 ```

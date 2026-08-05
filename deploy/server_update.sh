@@ -13,7 +13,7 @@ fi
 . .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-python -m compileall publish_note.py publish_queue.py random_browse.py recon.py monitor.py scheduler.py env_check.py xhs_monitor tests
+python -m compileall publish_note.py publish_queue.py random_browse.py recon.py inbox.py dashboard.py monitor.py scheduler.py env_check.py xhs_monitor tests
 python -m unittest discover -s tests -v
 
 chmod +x deploy/*.sh run_once.sh start_appium.sh setup_ubuntu.sh || true
@@ -25,6 +25,8 @@ if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
   sudo systemctl enable --now xhs-appium@4723.service xhs-appium@4725.service
   sudo systemctl enable --now xhs-publish-queue.timer
   sudo systemctl enable --now xhs-monitor.timer
+  sudo systemctl enable --now xhs-dashboard.service
+  sudo systemctl enable --now xhs-inbox.timer
   sudo systemctl restart xhs-appium@4723.service xhs-appium@4725.service
 else
   USER_SYSTEMD_DIR="${HOME}/.config/systemd/user"
@@ -53,6 +55,8 @@ else
   ensure_user_appium 4725
   systemctl --user enable --now xhs-publish-queue.timer
   systemctl --user enable --now xhs-monitor.timer
+  systemctl --user enable --now xhs-dashboard.service
+  systemctl --user enable --now xhs-inbox.timer
   if ((${#STARTED_APPIUM[@]})); then
     systemctl --user restart "${STARTED_APPIUM[@]}"
   fi

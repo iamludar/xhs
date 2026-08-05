@@ -1,0 +1,16 @@
+[Unit]
+Description=XHS lead conversion dashboard
+After=network-online.target
+
+[Service]
+Type=simple
+User=ludar
+Group=ludar
+WorkingDirectory=/home/ludar/apps/xhs
+ExecStart=/home/ludar/apps/xhs/.venv/bin/python /home/ludar/apps/xhs/dashboard.py --data-dir data/mutual_20a22a590707 --host 0.0.0.0 --port 8080
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

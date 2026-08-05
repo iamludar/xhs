@@ -429,3 +429,126 @@ def classify_profile(bio: str, recent_notes: list[dict[str, str]] | None = None)
     if any(keyword in combined for keyword in COMPETITOR_PROFILE_KEYWORDS):
         return "competitor"
     return ""
+
+
+CONVERSATION_DESC_RE = re.compile(r"，")
+NOTICE_TIME_RE = re.compile(
+    r"^(?:\d+\s*分钟前|\d+\s*小时前|\d+\s*天前|昨天(?:\s+(?:上午|下午)\s*\d{1,2}:\d{2})?|今天(?:\s+(?:上午|下午)?\s*\d{1,2}:\d{2})?|刚刚|(?:上午|下午)\s*\d{1,2}:\d{2}|\d{1,2}:\d{2}|\d{1,2}月\d{1,2}号|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}|星期[一二三四五六日])$"
+)
+COMMENT_NOTICE_ANCHORS = ("评论了你的笔记", "回复了你的评论", "回复了你", "@了你", "赞了你的评论", "赞了你的回复")
+NOTICE_ACTION_WORDS = {"回复", "赞", "资讯", "已收起不可见的评论", "时间停止评论不可见", "查看更多"}
+NOTICE_ITEM_ENDS = {"回复", "赞"}
+NOTICE_RELATIONSHIPS = ("你的好友", "你的粉丝", "你关注的人")
+MESSAGE_TIME_RE = re.compile(
+    r"^(?:\d+\s*分钟前|\d+\s*小时前|\d+\s*天前|昨天\s*(?:上午|下午)?\s*\d{0,2}:?\d{0,2}|今天|刚刚|(?:上午|下午)\s*\d{1,2}:\d{2}|\d{1,2}:\d{2}|以下是更早消息)$"
+)
+
+
+def extract_ordered_texts(page_source: str) -> list[str]:
+    """All text/content-desc values in document order, without deduplication."""
+    try:
+        root = ET.fromstring(page_source.encode("utf-8"))
+    except ET.ParseError:
+        return []
+    texts: list[str] = []
+    for element in root.iter():
+        for attr in ("text", "content-desc"):
+            value = normalize_text(element.attrib.get(attr) or "")
+            if value:
+                texts.append(value)
+    return texts
+
+
+def parse_dm_conversations(page_source: str) -> list["DmConversation"]:
+    """Parse the message-tab conversation list from content-desc '昵称，，，预览，时间' patterns."""
+    from .models import DmConversation
+
+    try:
+        root = ET.fromstring(page_source.encode("utf-8"))
+    except ET.ParseError:
+        return []
+
+    conversations: list[DmConversation] = []
+    seen: set[str] = set()
+    for element in root.iter():
+        desc = normalize_text(element.attrib.get("content-desc") or "")
+        if desc.count("，") < 2:
+            continue
+        parts = [part.strip() for part in desc.split("，")]
+        name = parts[0]
+        if not name or len(name) > 40:
+            continue
+        rest = [part for part in parts[1:] if part]
+        unread = "未读" in rest
+        rest = [part for part in rest if part != "未读"]
+        if not rest:
+            continue
+        time_label = rest[-1]
+        preview_parts = rest[:-1]
+        preview = max(preview_parts, key=len) if preview_parts else ""
+        if name in seen:
+            continue
+        seen.add(name)
+        conversations.append(
+            DmConversation(nickname=name, preview=preview, time_label=time_label, unread=unread)
+        )
+    return conversations
+
+
+def parse_conversation_messages(page_source: str) -> list["ConversationMessage"]:
+    """Parse message blocks (text, sender, time) from an opened DM conversation page."""
+    from .models import ConversationMessage
+
+    texts = extract_ordered_texts(page_source)
+    messages: list[ConversationMessage] = []
+    for index, text in enumerate(texts):
+        if not MESSAGE_TIME_RE.match(text):
+            continue
+        sender = texts[index - 1] if index >= 1 else ""
+        body = texts[index - 2] if index >= 2 else ""
+        if not sender or sender in NOTICE_ACTION_WORDS or MESSAGE_TIME_RE.match(sender):
+            continue
+        if not body or body == sender or MESSAGE_TIME_RE.match(body):
+            continue
+        if body in ("以下是更早消息",):
+            continue
+        messages.append(ConversationMessage(sender=sender, text=body, time_label=text))
+    return messages
+
+
+def parse_comment_notifications(page_source: str) -> list["CommentNotification"]:
+    """Parse '收到的评论和@' notification items."""
+    from .models import CommentNotification
+
+    texts = extract_ordered_texts(page_source)
+    notifications: list[CommentNotification] = []
+    for index, text in enumerate(texts):
+        if text not in COMMENT_NOTICE_ANCHORS:
+            continue
+        relationship = ""
+        prev = texts[index - 1] if index >= 1 else ""
+        if prev in NOTICE_RELATIONSHIPS:
+            relationship = prev
+            actor = texts[index - 2] if index >= 2 else ""
+        else:
+            actor = prev
+        if not actor or actor in NOTICE_ACTION_WORDS or NOTICE_TIME_RE.match(actor):
+            continue
+        date = ""
+        snippet = ""
+        for follow in texts[index + 1 : index + 8]:
+            if follow in NOTICE_ITEM_ENDS or follow in COMMENT_NOTICE_ANCHORS:
+                break
+            if not date and NOTICE_TIME_RE.match(follow):
+                date = follow
+                continue
+            if follow in NOTICE_ACTION_WORDS:
+                continue
+            if NOTICE_TIME_RE.match(follow):
+                continue
+            snippet = follow
+            break
+        notifications.append(
+            CommentNotification(actor=actor, relationship=relationship, action=text, date=date, snippet=snippet)
+        )
+    return notifications
